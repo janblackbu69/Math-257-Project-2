@@ -1,0 +1,657 @@
+---
+title: "Canonical Correlation Analysis: A Tutorial"
+author: "Susan Peck and Jan Blackburn"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    fig_caption: true
+bibliography: references.bib
+link-citations: true
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \floatplacement{table}{H}
+---
+
+```{r setup, include=FALSE}
+# echo = FALSE hides the R code in the paper. message/warning = FALSE keep
+# package start-up messages out of the PDF.
+# fig.pos = "H" (from the LaTeX float package) keeps each figure where it is placed
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.pos = "H", fig.align = "center", out.extra = "")
+```
+
+```{r packages, include=FALSE}
+# NHANES supplies the data frame NHANES
+library(NHANES)
+# dplyr supplies %>%, filter(), select(), mutate(), distinct() and summarise()
+library(dplyr)
+# tidyr supplies pivot_longer() and drop_na()
+library(tidyr)
+# knitr supplies kable(), which formats data frames as tables
+library(knitr)
+
+# set.seed() fixes the random number generator, so every knit gives the
+# same simulated data and the same permutation results
+set.seed(257)
+
+# number of replicates for every simulation setting
+sim_reps <- 500
+```
+
+```{r cca-helpers, include=FALSE}
+# Helpers used by the NHANES analysis and by both simulations
+
+# Wilks' lambda for test k:
+#   Lambda_k = (1 - r_k^2) * (1 - r_(k+1)^2) * ... * (1 - r_s^2)
+# wilks_r: vector of canonical correlations, largest first
+# wilks_k: test number (1 tests all pairs, 2 tests pairs 2 and beyond, ...)
+wilks_lam <- function(wilks_r, wilks_k) {
+  prod(1 - wilks_r[wilks_k:length(wilks_r)]^2)
+}
+
+# Bartlett's sequential tests for canonical correlations r from n rows
+# with p and q variables. Returns one row per test k = 1, ..., min(p, q)
+bartlett_tests <- function(r, n, p, q) {
+  k <- seq_along(r)
+  lambda <- sapply(k, function(kk) wilks_lam(r, kk))
+  chisq <- -(n - 1 - (p + q + 1) / 2) * log(lambda)
+  df <- (p - k + 1) * (q - k + 1)
+  data.frame(k = k, lambda = lambda, chisq = chisq, df = df,
+             p_value = pchisq(chisq, df, lower.tail = FALSE))
+}
+```
+
+```{r format-helpers, include=FALSE}
+# Helpers for the numbers quoted in the text and for the tables
+# f2(), f3(): round to 2 or 3 decimals and keep trailing zeros (0.410, not 0.41)
+f2 <- function(x) formatC(x, format = "f", digits = 2)
+f3 <- function(x) formatC(x, format = "f", digits = 3)
+# fn(): whole numbers with a thousands comma (4,325)
+fn <- function(x) format(x, big.mark = ",")
+# fp(): p-value for the text, "< 0.001" or "= 0.221" (3 decimals, as in the tables)
+fp <- function(x) ifelse(x < 0.001, "< 0.001", paste("=", f3(x)))
+# fpt(): p-value for a table, "$<$ 0.001" or "0.221"
+fpt <- function(x) ifelse(x < 0.001, "$<$ 0.001", f3(x))
+
+# ktab(): one consistent table style for the whole paper
+# booktabs = TRUE draws clean horizontal rules, escape = FALSE lets LaTeX math
+# such as $\rho$ appear in column names, linesep = "" removes the extra space
+# kable() normally adds every 5 rows. The chunk label becomes the LaTeX label
+# tab:<chunk label>, which the text uses with \ref{}
+ktab <- function(df, caption, digits = 3, align = NULL) {
+  kable(df, format = "latex", booktabs = TRUE, escape = FALSE,
+        caption = caption, digits = digits, align = align,
+        linesep = "", row.names = FALSE)
+}
+```
+
+# Introduction
+
+Canonical correlation analysis (CCA), introduced by @hotelling1936, describes the relationship between two sets of variables. It finds the linear combination of each set that makes the two combinations as highly correlated as possible. It then repeats the search, requiring each new pair to be uncorrelated with the pairs already found. When each set has a single variable, CCA reduces to the Pearson correlation. When one set has a single variable, the canonical correlation is the multiple correlation $R$ from regressing that variable on the other set. CCA therefore extends multiple correlation to several outcome variables at once.
+
+This tutorial has three goals: to explain how CCA works, to show where its strengths lie, and to show its main limitations. We first review the theory, then work through a complete analysis of adult data from the National Health and Nutrition Examination Survey (NHANES) using R's built-in `cancor()` function. A simulation then illustrates CCA's main strength, its ability to combine weak associations spread across many variables into a strong relationship between the sets. The simulation also illustrates two cautions: the first sample canonical correlation is biased upward when $n$ is small relative to the number of variables, and with large $n$ even weak relationships are statistically significant. The Discussion summarizes the strengths and limitations for applied work, including two that are not simulated: unstable weights when variables within a set are highly correlated, which the NHANES example illustrates, and the restriction to linear relationships.
+
+# Canonical Correlation Analysis
+
+## Notation
+
+Let $\mathbf{X}^{(1)}$ be a $(p \times 1)$ random vector holding the first set of variables and $\mathbf{X}^{(2)}$ a $(q \times 1)$ random vector holding the second, with $p \le q$. Stacking the two sets gives a $((p+q) \times 1)$ vector with mean vector and covariance matrix
+
+$$
+\underset{((p+q)\times 1)}{\mathbf{X}} = \left[\begin{array}{c} \mathbf{X}^{(1)} \\ \hline \mathbf{X}^{(2)} \end{array}\right], \qquad
+\boldsymbol{\mu} = \left[\begin{array}{c} \boldsymbol{\mu}^{(1)} \\ \hline \boldsymbol{\mu}^{(2)} \end{array}\right], \qquad
+\underset{(p+q)\times(p+q)}{\boldsymbol{\Sigma}} = \left[\begin{array}{c|c}
+\underset{(p\times p)}{\boldsymbol{\Sigma}_{11}} & \underset{(p\times q)}{\boldsymbol{\Sigma}_{12}} \\ \hline
+\underset{(q\times p)}{\boldsymbol{\Sigma}_{21}} & \underset{(q\times q)}{\boldsymbol{\Sigma}_{22}}
+\end{array}\right],
+$$
+
+where $\boldsymbol{\Sigma}_{11} = \text{Cov}(\mathbf{X}^{(1)})$, $\boldsymbol{\Sigma}_{22} = \text{Cov}(\mathbf{X}^{(2)})$ and $\boldsymbol{\Sigma}_{12} = \text{Cov}(\mathbf{X}^{(1)}, \mathbf{X}^{(2)}) = \boldsymbol{\Sigma}_{21}^\top$. We assume $\boldsymbol{\Sigma}$ has full rank, so $\boldsymbol{\Sigma}_{11}$ and $\boldsymbol{\Sigma}_{22}$ are positive definite and $\boldsymbol{\Sigma}_{11}^{-1/2}$ and $\boldsymbol{\Sigma}_{22}^{-1/2}$ exist. The notation follows @johnson2007 and @gao_notes.
+
+## Canonical variates and canonical correlations
+
+For coefficient vectors $\mathbf{a}$ $(p \times 1)$ and $\mathbf{b}$ $(q \times 1)$, consider the linear combinations
+
+$$
+U = \mathbf{a}^\top \mathbf{X}^{(1)}, \qquad V = \mathbf{b}^\top \mathbf{X}^{(2)},
+$$
+
+so that
+
+$$
+\text{Var}(U) = \mathbf{a}^\top \boldsymbol{\Sigma}_{11}\mathbf{a}, \qquad
+\text{Var}(V) = \mathbf{b}^\top \boldsymbol{\Sigma}_{22}\mathbf{b}, \qquad
+\text{Cov}(U, V) = \mathbf{a}^\top \boldsymbol{\Sigma}_{12}\mathbf{b}.
+$$
+
+CCA chooses $\mathbf{a}$ and $\mathbf{b}$ to maximize
+
+$$
+\text{Corr}(U, V) = \frac{\mathbf{a}^\top \boldsymbol{\Sigma}_{12} \mathbf{b}}{\sqrt{\mathbf{a}^\top \boldsymbol{\Sigma}_{11} \mathbf{a}}\sqrt{\mathbf{b}^\top \boldsymbol{\Sigma}_{22} \mathbf{b}}}.
+$$
+
+- The **first canonical variate pair** $(U_1, V_1)$ is the pair of linear combinations, each with unit variance, that maximizes $\text{Corr}(U, V)$.
+- The **$k$th canonical variate pair** $(U_k, V_k)$ maximizes $\text{Corr}(U, V)$ among all unit-variance pairs uncorrelated with the previous $k - 1$ pairs.
+- The **$k$th canonical correlation** is $\rho_k^* = \text{Corr}(U_k, V_k)$.
+
+The vectors $\mathbf{a}_k$ and $\mathbf{b}_k$ are the **canonical coefficients**, or **weights**.
+
+## CCA as an eigenvalue problem
+
+The maximization is solved by an eigendecomposition [@johnson2007, Result 10.1]. Let $\rho_1^{*2} \ge \rho_2^{*2} \ge \cdots \ge \rho_p^{*2}$ be the eigenvalues of the $(p \times p)$ matrix
+
+$$
+\boldsymbol{\Sigma}_{11}^{-1/2}\boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1}\boldsymbol{\Sigma}_{21}\boldsymbol{\Sigma}_{11}^{-1/2},
+$$
+
+with orthonormal eigenvectors $\mathbf{e}_1, \dots, \mathbf{e}_p$. The same values are also the $p$ largest eigenvalues of the $(q \times q)$ matrix
+
+$$
+\boldsymbol{\Sigma}_{22}^{-1/2}\boldsymbol{\Sigma}_{21}\boldsymbol{\Sigma}_{11}^{-1}\boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1/2},
+$$
+
+with eigenvectors $\mathbf{f}_1, \dots, \mathbf{f}_p$, where
+
+$$
+\mathbf{f}_k = \frac{1}{\rho_k^*}\,\boldsymbol{\Sigma}_{22}^{-1/2}\boldsymbol{\Sigma}_{21}\boldsymbol{\Sigma}_{11}^{-1/2}\mathbf{e}_k.
+$$
+
+The $k$th canonical variate pair is then
+
+$$
+U_k = \underbrace{\mathbf{e}_k^\top \boldsymbol{\Sigma}_{11}^{-1/2}}_{\mathbf{a}_k^\top}\mathbf{X}^{(1)}, \qquad
+V_k = \underbrace{\mathbf{f}_k^\top \boldsymbol{\Sigma}_{22}^{-1/2}}_{\mathbf{b}_k^\top}\mathbf{X}^{(2)}, \qquad
+\text{Corr}(U_k, V_k) = \rho_k^*, \qquad k = 1, \dots, p.
+$$
+
+When $p < q$, the $(q \times q)$ matrix has $q - p$ additional zero eigenvalues, so only $\min(p, q) = p$ canonical pairs exist. The canonical variates satisfy
+
+$$
+\begin{aligned}
+\text{Var}(U_k) &= \text{Var}(V_k) = 1 \\
+\text{Cov}(U_k, U_\ell) &= \text{Corr}(U_k, U_\ell) = 0, \qquad k \neq \ell \\
+\text{Cov}(V_k, V_\ell) &= \text{Corr}(V_k, V_\ell) = 0, \qquad k \neq \ell \\
+\text{Cov}(U_k, V_\ell) &= \text{Corr}(U_k, V_\ell) = 0, \qquad k \neq \ell
+\end{aligned}
+$$
+
+for $k, \ell = 1, 2, \dots, p$.
+
+**Interpretation as $R^2$.** The best linear predictor of $\mathbf{X}^{(1)}$ from $\mathbf{X}^{(2)}$ is $\hat{\mathbf{X}}^{(1)} = \boldsymbol{\mu}^{(1)} + \boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1}(\mathbf{X}^{(2)} - \boldsymbol{\mu}^{(2)})$, with covariance
+
+$$
+\text{Cov}(\hat{\mathbf{X}}^{(1)}) = \boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1}\boldsymbol{\Sigma}_{22}\boldsymbol{\Sigma}_{22}^{-1}\boldsymbol{\Sigma}_{21} = \boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1}\boldsymbol{\Sigma}_{21}.
+$$
+
+"Dividing" this explained covariance by the total covariance $\boldsymbol{\Sigma}_{11}$ gives $\boldsymbol{\Sigma}_{11}^{-1}\boldsymbol{\Sigma}_{12}\boldsymbol{\Sigma}_{22}^{-1}\boldsymbol{\Sigma}_{21}$, a matrix version of $R^2$. Writing $\boldsymbol{\Sigma}_{11}^{-1}$ as $\boldsymbol{\Sigma}_{11}^{-1/2}\boldsymbol{\Sigma}_{11}^{-1/2}$ and moving one factor to the right gives the symmetric $(p \times p)$ matrix above, which has the same eigenvalues. The squared canonical correlations $\rho_k^{*2}$ can therefore be read as the $R^2$ values along each canonical direction.
+
+## Standardized variables
+
+Variables measured on different scales give canonical coefficients that cannot be compared directly, so each variable is usually standardized, giving $\mathbf{Z}^{(1)}$ and $\mathbf{Z}^{(2)}$ with
+
+$$
+\text{Cov}(\mathbf{Z}^{(1)}) = \boldsymbol{\rho}_{11}, \qquad
+\text{Cov}(\mathbf{Z}^{(2)}) = \boldsymbol{\rho}_{22}, \qquad
+\text{Cov}(\mathbf{Z}^{(1)}, \mathbf{Z}^{(2)}) = \boldsymbol{\rho}_{12} = \boldsymbol{\rho}_{21}^\top.
+$$
+
+All of the results above hold with the correlation blocks $\boldsymbol{\rho}$ in place of $\boldsymbol{\Sigma}$; for example, $U_k = \mathbf{e}_k^\top \boldsymbol{\rho}_{11}^{-1/2}\mathbf{Z}^{(1)}$, where $\mathbf{e}_k$ is now an eigenvector of $\boldsymbol{\rho}_{11}^{-1/2}\boldsymbol{\rho}_{12}\boldsymbol{\rho}_{22}^{-1}\boldsymbol{\rho}_{21}\boldsymbol{\rho}_{11}^{-1/2}$. Correlations do not depend on scale, so standardizing changes the coefficients but not the canonical correlations.
+
+## Weights and loadings
+
+A canonical variate can be described in two ways.
+
+- **Standardized coefficients (weights)**, $\mathbf{a}_k$ and $\mathbf{b}_k$, give each variable's contribution to $U_k$ or $V_k$ with the other variables in its set held fixed, much like partial regression coefficients.
+- **Loadings (structure correlations)** are the correlations between each variable and the canonical variate of its own set:
+
+$$
+\boldsymbol{\rho}_{U_k, \mathbf{Z}^{(1)}} = \mathbf{a}_k^\top \boldsymbol{\rho}_{11}, \qquad
+\boldsymbol{\rho}_{V_k, \mathbf{Z}^{(2)}} = \mathbf{b}_k^\top \boldsymbol{\rho}_{22}.
+$$
+
+Loadings do not control for the other variables in the set, so they are much more stable than weights when variables within a set are highly correlated. Canonical variates are therefore usually interpreted through their loadings, with the weights reported alongside. The sign of each canonical pair is arbitrary: replacing $(\mathbf{a}_k, \mathbf{b}_k)$ with $(-\mathbf{a}_k, -\mathbf{b}_k)$ leaves $\rho_k^*$ unchanged.
+
+# Data
+
+```{r nhanes-data, include=FALSE}
+# keep the rows where Age is 18 or more
+nhanes_adult <- NHANES %>% filter(Age >= 18)
+
+# number of rows and number of distinct ID values
+num_rows <- nrow(nhanes_adult)
+distinct_ID <- n_distinct(nhanes_adult$ID)
+
+# names of the eight variables for the CCA, grouped into X and Y
+nhanes_xvars <- c("Height", "Weight", "BMI")
+nhanes_yvars <- c("BPSysAve", "BPDiaAve", "Pulse", "DirectChol", "TotChol")
+
+# display names for the tables: short names and names with units
+# (c(name = value) makes a named vector, so nhanes_short["BMI"] returns "BMI")
+nhanes_short <- c(Height = "Height", Weight = "Weight", BMI = "BMI",
+                  BPSysAve = "Systolic BP", BPDiaAve = "Diastolic BP",
+                  Pulse = "Pulse", DirectChol = "HDL cholesterol",
+                  TotChol = "Total cholesterol")
+nhanes_long <- c(Height = "Height (cm)", Weight = "Weight (kg)",
+                 BMI = "BMI (kg/m$^2$)", BPSysAve = "Systolic BP (mm Hg)",
+                 BPDiaAve = "Diastolic BP (mm Hg)", Pulse = "Pulse (beats/min)",
+                 DirectChol = "HDL cholesterol (mmol/L)",
+                 TotChol = "Total cholesterol (mmol/L)")
+
+# p = number of X variables, q = number of Y variables
+# s = min(p, q) = number of canonical pairs
+nhanes_p <- length(nhanes_xvars)
+nhanes_q <- length(nhanes_yvars)
+nhanes_s <- min(nhanes_p, nhanes_q)
+
+# number of adult rows with a diastolic reading of exactly 0 (recoded below)
+nhanes_bp0 <- sum(nhanes_adult$BPDiaAve == 0, na.rm = TRUE)
+
+# analysis sample: one row per participant
+# distinct(ID, .keep_all = TRUE) keeps the first row of each ID and all columns
+# dplyr::select() keeps only the listed columns (Sex kept for plot colors)
+# a diastolic BP of 0 is not a usable reading, so na_if() recodes 0 as NA
+# drop_na() keeps only complete cases (no imputation)
+nhanes_unique <- nhanes_adult %>%
+  distinct(ID, .keep_all = TRUE) %>%
+  dplyr::select(Sex, all_of(nhanes_xvars), all_of(nhanes_yvars)) %>%
+  mutate(BPDiaAve = na_if(BPDiaAve, 0)) %>%
+  drop_na()
+unique_rows <- nrow(nhanes_unique)
+
+# plot colors by sex: "red" for female rows and "blue" otherwise
+nhanes_unique_col <- ifelse(nhanes_unique$Sex == "female", "red", "blue")
+
+# correlation matrix of the eight variables ([, -1] drops Sex)
+nhanes_unique_corr <- cor(nhanes_unique[, -1])
+
+# R^2 from regressing BMI on height and weight (how close BMI is to a
+# linear function of the other two body-size variables)
+nhanes_bmi_r2 <- summary(lm(BMI ~ Height + Weight, data = nhanes_unique))$r.squared
+```
+
+```{r variable-summary, include=FALSE}
+# Range, mean, median, sd and skewness of each CCA variable
+# skewness = mean of (x - mean(x))^3 divided by sd(x)^3
+summ_unique <- nhanes_unique %>%
+  pivot_longer(all_of(c(nhanes_xvars, nhanes_yvars)),
+               names_to = "variable", values_to = "value") %>%
+  group_by(variable) %>%
+  summarise(min = min(value),
+            max = max(value),
+            mean = mean(value),
+            median = median(value),
+            sd = sd(value),
+            skew = mean((value - mean(value))^3) / sd(value)^3) %>%
+  # put the rows in the X-then-Y order and replace codes with display names
+  mutate(variable = factor(variable, levels = c(nhanes_xvars, nhanes_yvars))) %>%
+  arrange(variable) %>%
+  mutate(variable = nhanes_long[as.character(variable)])
+```
+
+## NHANES
+
+NHANES is run by the National Center for Health Statistics [@nchs_nhanes] and combines a home interview with a physical examination. We use the 2009--2010 and 2011--2012 cycles as provided in the `NHANES` R package [@pruim_nhanes]. The package authors describe these data as adapted for teaching and not suitable for research, so our analysis illustrates the use of CCA rather than providing definitive health research findings.
+
+The survey uses a stratified, clustered design with unequal selection probabilities [@johnson2014nhanes]. The `NHANES` package contains 10,000 rows resampled from the raw survey data with probabilities based on the sampling weights. This resampling undoes the oversampling, and the package suggests treating the data as a simple random sample for teaching purposes. The rows are drawn *with replacement*, however, so some participants appear more than once; we therefore keep one row per participant.
+
+## Analysis sample
+
+Restricting to adults (age 18 or older) leaves `r fn(num_rows)` rows belonging to `r fn(distinct_ID)` distinct participants. After keeping one row per participant, we treat a diastolic blood pressure of 0 (`r nhanes_bp0` of the adult rows) as missing and drop participants with a missing value in any of the eight analysis variables, leaving $n =$ `r fn(unique_rows)`.
+
+## Variables
+
+The first set, $\mathbf{X}^{(1)}$, describes body size: height, weight and BMI ($p = 3$). The second set, $\mathbf{X}^{(2)}$, contains cardiometabolic markers: systolic and diastolic blood pressure, pulse, HDL cholesterol and total cholesterol ($q = 5$). Table \ref{tab:t-desc} summarizes each variable. Several are right-skewed, most clearly BMI (skewness `r f2(summ_unique$skew[3])`), weight (`r f2(summ_unique$skew[2])`), systolic blood pressure (`r f2(summ_unique$skew[4])`) and HDL cholesterol (`r f2(summ_unique$skew[7])`).
+
+```{r t-desc}
+ktab(summ_unique %>%
+       rename(Variable = variable, Min = min, Max = max, Mean = mean,
+              Median = median, SD = sd, Skewness = skew),
+     caption = paste0("Descriptive statistics of the CCA variables (n = ",
+                      fn(unique_rows), ")."),
+     digits = 2, align = "lrrrrrr")
+```
+
+**Collinearity within the body-size set.** BMI is calculated as weight divided by height squared, so it is determined by the other two body-size variables. Over the observed range it is also close to a *linear* function of them: regressing BMI on height and weight gives $R^2 =$ `r f3(nhanes_bmi_r2)`. The pairwise correlations hide part of this redundancy. Weight and BMI are strongly correlated ($r =$ `r f2(nhanes_unique_corr["Weight", "BMI"])`), height and weight moderately ($r =$ `r f2(nhanes_unique_corr["Height", "Weight"])`), and height and BMI hardly at all ($r =$ `r f2(nhanes_unique_corr["Height", "BMI"])`). We keep BMI deliberately: it is the body-size measure most often used in clinical practice, and its near-redundancy provides a realistic example of the collinearity problem.
+
+# Methods
+
+## Estimation from a sample
+
+With $n$ observations, the population quantities are replaced by their sample versions: the partitioned sample covariance matrix
+
+$$
+\underset{(p+q)\times(p+q)}{\mathbf{S}} = \left[\begin{array}{c|c}
+\underset{(p\times p)}{\mathbf{S}_{11}} & \underset{(p\times q)}{\mathbf{S}_{12}} \\ \hline
+\underset{(q\times p)}{\mathbf{S}_{21}} & \underset{(q\times q)}{\mathbf{S}_{22}}
+\end{array}\right], \qquad
+\mathbf{S}_{kl} = \frac{1}{n-1}\sum_{j=1}^{n}\left(\mathbf{x}_j^{(k)} - \bar{\mathbf{x}}^{(k)}\right)\left(\mathbf{x}_j^{(l)} - \bar{\mathbf{x}}^{(l)}\right)^\top, \quad k, l = 1, 2,
+$$
+
+or, for standardized data, the sample correlation matrix $\mathbf{R}$ with blocks $\mathbf{R}_{11}$, $\mathbf{R}_{12}$ and $\mathbf{R}_{22}$. The $k$th **sample canonical variate pair** is
+
+$$
+\hat{U}_k = \underbrace{\hat{\mathbf{e}}_k^\top \mathbf{S}_{11}^{-1/2}}_{\hat{\mathbf{a}}_k^\top}\mathbf{x}^{(1)}, \qquad
+\hat{V}_k = \underbrace{\hat{\mathbf{f}}_k^\top \mathbf{S}_{22}^{-1/2}}_{\hat{\mathbf{b}}_k^\top}\mathbf{x}^{(2)},
+$$
+
+where $\hat{\mathbf{e}}_k$ and $\hat{\mathbf{f}}_k$ are the eigenvectors of $\mathbf{S}_{11}^{-1/2}\mathbf{S}_{12}\mathbf{S}_{22}^{-1}\mathbf{S}_{21}\mathbf{S}_{11}^{-1/2}$ and $\mathbf{S}_{22}^{-1/2}\mathbf{S}_{21}\mathbf{S}_{11}^{-1}\mathbf{S}_{12}\mathbf{S}_{22}^{-1/2}$. The **sample canonical correlations** $\widehat{\rho_1^*} \ge \widehat{\rho_2^*} \ge \cdots \ge \widehat{\rho_p^*}$ are the square roots of the eigenvalues.
+
+Since $\widehat{\rho_1^*}$ is the *maximum* sample correlation over all linear combinations, it is biased upward: even when the two sets are unrelated, some combination of one set will correlate with some combination of the other by chance. The bias is most severe when $n$ is small relative to $p + q$.
+
+## Hypothesis tests
+
+If $\boldsymbol{\Sigma}_{12} = \mathbf{0}$, then $\text{Cov}(U, V) = 0$ for every $\mathbf{a}$ and $\mathbf{b}$, and there is no linear relationship between the sets. If $\mathbf{X}_1, \dots, \mathbf{X}_n$ are a random sample from an $N_{p+q}(\boldsymbol{\mu}, \boldsymbol{\Sigma})$ population, the likelihood ratio test of $H_0: \boldsymbol{\Sigma}_{12} = \mathbf{0}$ versus $H_1: \boldsymbol{\Sigma}_{12} \neq \mathbf{0}$ rejects $H_0$ for large values of [@johnson2007, Result 10.3]
+
+$$
+-2\ln\Lambda = n\ln\left(\frac{|\mathbf{S}_{11}|\,|\mathbf{S}_{22}|}{|\mathbf{S}|}\right) = -n\ln\prod_{i=1}^{p}\left(1 - \widehat{\rho_i^*}^{\,2}\right),
+$$
+
+which is approximately $\chi^2_{pq}$ for large $n$. The product $\prod_{i=1}^{p}\left(1 - \widehat{\rho_i^*}^{\,2}\right)$ is **Wilks' lambda** [@wilks1932].
+
+**Bartlett's approximation** [@bartlett1941] replaces the multiplier $n$ with $n - 1 - \tfrac{1}{2}(p + q + 1)$, which makes the chi-square distribution a better fit for moderate $n$. Assuming multivariate normality, it rejects $H_0$ at level $\alpha$ if
+
+$$
+-\left(n - 1 - \tfrac{1}{2}(p + q + 1)\right)\ln\prod_{i=1}^{p}\left(1 - \widehat{\rho_i^*}^{\,2}\right) > \chi^2_{pq}(\alpha),
+$$
+
+where $\chi^2_{pq}(\alpha)$ is the upper $(100\alpha)$th percentile of the chi-square distribution with $pq$ degrees of freedom.
+
+**Sequential tests.** To decide how many canonical pairs to interpret, the same statistic is applied to the remaining correlations [@bartlett1941; @johnson2007]. Test $k$ asks whether $\rho_k^* = \rho_{k+1}^* = \cdots = \rho_p^* = 0$, using Wilks' lambda for the remaining correlations, $\Lambda_k = \prod_{i=k}^{p}\left(1 - \widehat{\rho_i^*}^{\,2}\right)$:
+
+$$
+-\left(n - 1 - \tfrac{1}{2}(p + q + 1)\right)\ln\prod_{i=k}^{p}\left(1 - \widehat{\rho_i^*}^{\,2}\right) \;\dot\sim\; \chi^2_{(p-k+1)(q-k+1)}.
+$$
+
+Test $k = 1$ is the overall test. The canonical correlations are ordered from largest to smallest, so a small p-value for test $k$ is evidence that $\rho_k^*$, and with it every earlier canonical correlation, is nonzero.
+
+**Permutation test.** The chi-square tests rely on multivariate normality and independent observations. A permutation test avoids the normality assumption. The rows of $\mathbf{X}^{(2)}$ are shuffled relative to those of $\mathbf{X}^{(1)}$, which breaks any link between the sets but keeps the correlation structure within each set, and CCA is refit to the shuffled data. Repeating the shuffle many times shows how large $\widehat{\rho_1^*}$ can be when the sets are unrelated, and the p-value is the proportion of shuffled values at least as large as the observed value. The test still requires the rows to be independent (exchangeable).
+
+## NHANES analysis and simulation design
+
+Each variable is standardized with `scale()`, and CCA is fit with base R's `cancor()`. This function scales the coefficients so that the canonical variates have variance $1/(n-1)$; we multiply by $\sqrt{n-1}$ to obtain standardized weights $\hat{\mathbf{a}}_k$ and $\hat{\mathbf{b}}_k$ whose variates have unit variance. Loadings are the sample correlations between each standardized variable and the canonical variate of its set. The sign of each pair is arbitrary, so we flip each pair as needed to make the loading of weight on $\hat{U}_k$ positive.
+
+To decide how many pairs to interpret, we use Bartlett's sequential tests for $k = 1, 2, 3$ at the 0.05 level. Several variables are skewed (Table \ref{tab:t-desc}), so as a check that does not depend on normality we also run a permutation test of $\rho_1^*$ with $B = 1{,}000$ shuffles; when no shuffled value reaches the observed one, we report $p < 0.001$. Significant pairs are interpreted mainly through their loadings.
+
+**Simulation design.** Every $X$ and $Y$ variable is generated from one shared latent factor $Z$: $X_j = aZ + \sqrt{1-a^2}\,\varepsilon_j$, and likewise for $Y_j$, where $Z$ and the errors $\varepsilon_j$ are independent standard normal variables. Every variable then has unit variance, and every pair of variables, within or between sets, has correlation $a^2$. With $a^2 = 0.1$ (the *signal* setting), each single correlation is weak, but the true first canonical correlation is
+
+$$
+\rho_1^* = \frac{m a^2}{1 + (m-1)a^2},
+$$
+
+which grows with the number of variables $m$ in each set. With $a^2 = 0$ (the *null* setting), the sets are independent and every $\rho_k^* = 0$. Crossing $m$ with $n$ shows, in one design, what CCA gains from more variables (pooling), what it pays for them (overfitting), and how Bartlett's test behaves in each case.
+
+## Software
+
+All analyses were performed in R version `r paste(R.version$major, R.version$minor, sep = ".")` [@rcore]. Data preparation used `dplyr` `r packageVersion("dplyr")` [@dplyr] and `tidyr` `r packageVersion("tidyr")` [@tidyr]. CCA used `cancor()` from base R's `stats` package, and the simulated data were drawn with base R's `rnorm()`.
+
+# Results
+
+```{r nhanes-cca, include=FALSE}
+# scale() centers each column at 0 and divides by the column sd
+# scale() returns a matrix, which cancor() needs
+nhanes_X <- scale(nhanes_unique[, nhanes_xvars])
+nhanes_Y <- scale(nhanes_unique[, nhanes_yvars])
+nhanes_n <- nrow(nhanes_X)
+
+# cancor() fits CCA: $cor holds the canonical correlations (largest first),
+# $xcoef and $ycoef hold the weight vectors as columns
+nhanes_cc <- cancor(nhanes_X, nhanes_Y)
+nhanes_r <- nhanes_cc$cor
+
+# cancor() weights give variates with sd 1/sqrt(n - 1), so multiplying the
+# weights by sqrt(n - 1) gives standardized weights (variates with sd 1)
+# only the first s = min(p, q) Y weight columns matter
+nhanes_wX <- nhanes_cc$xcoef * sqrt(nhanes_n - 1)
+nhanes_wY <- nhanes_cc$ycoef[, 1:nhanes_s] * sqrt(nhanes_n - 1)
+
+# the sign of each canonical pair is arbitrary, so each pair is flipped to make
+# the Weight loading on U positive
+# sign() returns +1 or -1 for each pair, and sweep(w, 2, sg, "*")
+# multiplies column k of the weights by sg[k]
+nhanes_sg <- sign(cor(nhanes_X, nhanes_X %*% nhanes_wX)["Weight", ])
+nhanes_wX <- sweep(nhanes_wX, 2, nhanes_sg, "*")
+nhanes_wY <- sweep(nhanes_wY, 2, nhanes_sg, "*")
+
+# canonical variates: data matrix times weight matrix (%*% = matrix product)
+nhanes_U <- nhanes_X %*% nhanes_wX
+nhanes_V <- nhanes_Y %*% nhanes_wY
+
+# loadings: correlation of each variable with each canonical variate of its set
+nhanes_loadU <- cor(nhanes_X, nhanes_U)
+nhanes_loadV <- cor(nhanes_Y, nhanes_V)
+
+# Bartlett's sequential tests
+nhanes_tab <- bartlett_tests(nhanes_r, nhanes_n, nhanes_p, nhanes_q)
+
+# largest pairwise correlation (in absolute value) between an X and a Y
+# variable, and which two variables it belongs to
+nhanes_xy <- abs(nhanes_unique_corr[nhanes_xvars, nhanes_yvars])
+nhanes_max_pair <- max(nhanes_xy)
+nhanes_max_idx <- which(nhanes_xy == nhanes_max_pair, arr.ind = TRUE)
+nhanes_max_x <- tolower(nhanes_short[rownames(nhanes_xy)[nhanes_max_idx[1, 1]]])
+nhanes_max_y <- nhanes_short[colnames(nhanes_xy)[nhanes_max_idx[1, 2]]]
+```
+
+```{r nhanes-perm, include=FALSE}
+# Permutation test for the first canonical correlation (1,000 shuffles)
+# sample(n) returns the row numbers 1 to n in random order, so Y[sample(n), ]
+# shuffles the rows of Y and breaks any link between X and Y
+nhanes_perm <- numeric(1000)
+for (nhanes_b in 1:1000) {
+  nhanes_perm[nhanes_b] <- cancor(nhanes_X, nhanes_Y[sample(nhanes_n), ])$cor[1]
+}
+# p-value: share of shuffled values at least as large as the observed value
+nhanes_pval <- mean(nhanes_perm >= nhanes_r[1])
+```
+
+## NHANES: computing and testing the canonical correlations
+
+The sample canonical correlations and weights come from an eigenvalue problem built from the sample correlation matrix $\mathbf{R}$, partitioned into the within-set blocks $\mathbf{R}_{11}$ (body size) and $\mathbf{R}_{22}$ (markers) and the between-set block $\mathbf{R}_{12} = \mathbf{R}_{21}^\top$. The steps are:
+
+1. Form the matrix
+$$
+\mathbf{R}_{11}^{-1/2}\mathbf{R}_{12}\mathbf{R}_{22}^{-1}\mathbf{R}_{21}\mathbf{R}_{11}^{-1/2}.
+$$
+2. Find its eigenvalues $\hat\lambda_1 \ge \dots \ge \hat\lambda_s$ and eigenvectors $\hat{\mathbf{e}}_1, \dots, \hat{\mathbf{e}}_s$, where $s = \min(p, q)$. The eigenvalues are the squared canonical correlations, $\widehat{\rho_k^*}^{\,2} = \hat\lambda_k$.
+3. Convert the eigenvectors to standardized weights, $\hat{\mathbf{a}}_k = \mathbf{R}_{11}^{-1/2}\hat{\mathbf{e}}_k$. These weights give variates with unit variance: $\hat{\mathbf{a}}_k^\top \mathbf{R}_{11}\hat{\mathbf{a}}_k = \hat{\mathbf{e}}_k^\top\hat{\mathbf{e}}_k = 1$. The marker weights $\hat{\mathbf{b}}_k$ are found the same way with the roles of the two sets swapped.
+
+The `cancor()` function carries out the same computation through a QR decomposition and a singular value decomposition of the data. The eigenvalues $\hat\lambda_k$ are the $\widehat{\rho_k^*}^{\,2}$ column of Table \ref{tab:t-tests}.
+
+The sample canonical correlations are $\widehat{\rho_1^*} =$ `r f3(nhanes_r[1])`, $\widehat{\rho_2^*} =$ `r f3(nhanes_r[2])` and $\widehat{\rho_3^*} =$ `r f3(nhanes_r[3])` (Table \ref{tab:t-tests}). Bartlett's sequential tests reject $H_0$ for $k = 1$ ($\chi^2_{`r nhanes_tab$df[1]`} =$ `r f2(nhanes_tab$chisq[1])`, $p$ `r fp(nhanes_tab$p_value[1])`) and $k = 2$ ($\chi^2_{`r nhanes_tab$df[2]`} =$ `r f2(nhanes_tab$chisq[2])`, $p$ `r fp(nhanes_tab$p_value[2])`) but not for $k = 3$ ($\chi^2_{`r nhanes_tab$df[3]`} =$ `r f2(nhanes_tab$chisq[3])`, $p$ `r fp(nhanes_tab$p_value[3])`). The permutation test agrees: the largest of 1,000 shuffled first canonical correlations was `r f3(max(nhanes_perm))`, far below the observed `r f3(nhanes_r[1])` ($p$ `r fp(nhanes_pval)`). We therefore interpret the first two pairs.
+
+```{r t-tests}
+ktab(data.frame(k = nhanes_tab$k,
+                r = nhanes_r,
+                r2 = nhanes_r^2,
+                lambda = nhanes_tab$lambda,
+                chisq = f2(nhanes_tab$chisq),
+                df = nhanes_tab$df,
+                p = fpt(nhanes_tab$p_value)) %>%
+       setNames(c("Pair $k$", "$\\widehat{\\rho_k^*}$", "$\\widehat{\\rho_k^*}^{\\,2}$",
+                  "Wilks' $\\Lambda_k$", "Bartlett $\\chi^2$", "df", "p-value")),
+     caption = paste0("Sample canonical correlations and sequential Bartlett tests ",
+                      "(n = ", fn(nhanes_n), "). Test $k$ asks ",
+                      "whether canonical correlations $k$ through 3 are all zero."),
+     align = "crrrrrr")
+```
+
+Significance is not the same as strength. With $n =$ `r fn(nhanes_n)`, even small correlations are significant. $\hat{U}_1$ and $\hat{V}_1$ share about `r round(100 * nhanes_r[1]^2)`% of their variance ($\widehat{\rho_1^*}^{\,2} =$ `r f3(nhanes_r[1]^2)`) and the second pair about `r round(100 * nhanes_r[2]^2)`%, so even the most strongly related combinations of the two sets leave most of their variation unexplained. Moreover, $\widehat{\rho_1^*}$ is only modestly larger than the strongest single correlation between the sets, $|r| =$ `r f3(nhanes_max_pair)` for `r nhanes_max_x` and `r nhanes_max_y`. In these data the shared signal is concentrated in one pair of variables, which is the situation where CCA adds least over simpler methods.
+
+## NHANES: interpreting the canonical variates
+
+```{r t-load}
+# loadings and weights for all three pairs, X set first and then Y set
+# rbind() stacks the X rows on top of the Y rows
+ktab(data.frame(Set = c("Body size", rep("", nhanes_p - 1),
+                        "Markers", rep("", nhanes_q - 1)),
+                Variable = nhanes_short[c(nhanes_xvars, nhanes_yvars)],
+                rbind(nhanes_loadU, nhanes_loadV),
+                rbind(nhanes_wX, nhanes_wY)) %>%
+       setNames(c("Set", "Variable", "Loading 1", "Loading 2", "Loading 3",
+                  "Weight 1", "Weight 2", "Weight 3")),
+     caption = paste0("Loadings (correlations with the canonical variate of the same ",
+                      "set) and standardized weights for the three canonical pairs. ",
+                      "Pair 1: $\\widehat{\\rho_1^*} = ",
+                      f3(nhanes_r[1]), "$; pair 2: $\\widehat{\\rho_2^*} = ",
+                      f3(nhanes_r[2]), "$; pair 3: $\\widehat{\\rho_3^*} = ",
+                      f3(nhanes_r[3]), "$, not significant."),
+     align = "llrrrrrr")
+```
+
+**First pair: body size and HDL cholesterol.** All body-size loadings on $\hat{U}_1$ are positive: weight (`r f3(nhanes_loadU["Weight", 1])`), BMI (`r f3(nhanes_loadU["BMI", 1])`) and height (`r f3(nhanes_loadU["Height", 1])`) (Table \ref{tab:t-load}). $\hat{U}_1$ thus measures overall body size; with a weight loading near 1, it is essentially weight itself. $\hat{V}_1$ is dominated by HDL cholesterol, which loads negatively (`r f3(nhanes_loadV["DirectChol", 1])`), with smaller positive loadings for diastolic blood pressure (`r f3(nhanes_loadV["BPDiaAve", 1])`), systolic blood pressure (`r f3(nhanes_loadV["BPSysAve", 1])`) and pulse (`r f3(nhanes_loadV["Pulse", 1])`); total cholesterol contributes almost nothing (`r f3(nhanes_loadV["TotChol", 1])`). Heavier adults therefore tend to have lower HDL ("good") cholesterol and somewhat higher blood pressure, the expected clinical pattern.
+
+Plotting the canonical variates is an important part of any CCA. Figure \ref{fig:fig-scatter} shows that sex accounts for part of this relationship. Women (red) cluster at low values of both $\hat{U}_1$ (smaller body) and $\hat{V}_1$ (higher HDL, lower blood pressure), and men (blue) at higher values. Since women are on average smaller and have higher HDL than men, part of $\widehat{\rho_1^*}$ reflects differences between the sexes rather than a body-size effect within each sex. The long right tail of very heavy participants reflects the skewness of weight and BMI.
+
+```{r fig-scatter, fig.height=4, fig.width=6, fig.cap="First canonical variate pair. Red = female, blue = male."}
+plot(nhanes_U[, 1], nhanes_V[, 1], col = nhanes_unique_col,
+     pch = ".", xlab = expression(hat(U)[1] ~ "(body size)"),
+     ylab = expression(hat(V)[1] ~ "(markers)"))
+```
+
+**Second pair: build relative to height.** $\hat{U}_2$ contrasts height (`r f3(nhanes_loadU["Height", 2])`) with BMI (`r f3(nhanes_loadU["BMI", 2])`) and is nearly unrelated to weight (`r f3(nhanes_loadU["Weight", 2])`), so high scores describe people who are shorter and heavier *for their height*. $\hat{V}_2$ loads mainly on pulse (`r f3(nhanes_loadV["Pulse", 2])`), total cholesterol (`r f3(nhanes_loadV["TotChol", 2])`) and systolic blood pressure (`r f3(nhanes_loadV["BPSysAve", 2])`), and negatively on diastolic blood pressure (`r f3(nhanes_loadV["BPDiaAve", 2])`). Beyond overall size, then, a short, heavy-for-height build goes with a higher resting heart rate and higher total cholesterol, although the relationship is weak ($\widehat{\rho_2^*} =$ `r f3(nhanes_r[2])`).
+
+**Weights tell a different story from loadings.** The weights also put almost all of $\hat{U}_1$ on weight (`r f3(nhanes_wX["Weight", 1])`), but height and BMI receive small *negative* weights (`r f3(nhanes_wX["Height", 1])` and `r f3(nhanes_wX["BMI", 1])`) even though both have sizable positive loadings. The third pair is the extreme case: its weights are large and of opposite sign (height `r f3(nhanes_wX["Height", 3])`, weight `r f3(nhanes_wX["Weight", 3])`, BMI `r f3(nhanes_wX["BMI", 3])`), yet $\widehat{\rho_3^*}$ is only `r f3(nhanes_r[3])`. BMI is close to a linear function of height and weight, so large weights of opposite sign can almost cancel, and small changes in the data can produce very different weights. The loadings are therefore the more trustworthy description, and our interpretation of each pair rests on them.
+
+## Simulation: overfitting and significance
+
+```{r sim, include=FALSE}
+# Every X and Y variable shares one hidden factor Z with loading a:
+#   X_j = a * Z + sqrt(1 - a^2) * noise   (same form for Y)
+# so every variable has variance 1 and every X-Y pair has correlation a^2
+# true first canonical correlation: m * a^2 / (1 + (m - 1) * a^2)
+sim_m  <- c(2, 5, 10, 20)        # number of variables in each set (p = q = m)
+sim_n  <- c(50, 200, 1000)       # sample sizes
+sim_a2 <- c(signal = 0.1, null = 0)
+
+# every combination of setting, m and n: one row per design cell
+sim_tab <- expand.grid(setting = names(sim_a2), m = sim_m, n = sim_n,
+                       stringsAsFactors = FALSE)
+sim_tab$true_rho1 <- with(sim_tab, m * sim_a2[setting] /
+                            (1 + (m - 1) * sim_a2[setting]))
+sim_tab$r1     <- NA   # mean first sample canonical correlation
+sim_tab$reject <- NA   # share of replicates where Bartlett's test rejects
+
+for (sim_row in 1:nrow(sim_tab)) {
+  sim_ms <- sim_tab$m[sim_row]
+  sim_ns <- sim_tab$n[sim_row]
+  sim_a  <- sqrt(sim_a2[sim_tab$setting[sim_row]])
+  sim_r1 <- sim_rej <- numeric(sim_reps)
+  for (sim_i in 1:sim_reps) {
+    sim_Z <- rnorm(sim_ns)
+    # adding the length-n vector a * Z to an n x m matrix adds it to every column
+    sim_X <- sim_a * sim_Z +
+      sqrt(1 - sim_a^2) * matrix(rnorm(sim_ns * sim_ms), sim_ns, sim_ms)
+    sim_Y <- sim_a * sim_Z +
+      sqrt(1 - sim_a^2) * matrix(rnorm(sim_ns * sim_ms), sim_ns, sim_ms)
+    sim_r <- cancor(sim_X, sim_Y)$cor
+    sim_r1[sim_i] <- sim_r[1]
+    # overall Bartlett test (k = 1) at the 0.05 level
+    sim_rej[sim_i] <-
+      bartlett_tests(sim_r, sim_ns, sim_ms, sim_ms)$p_value[1] < 0.05
+  }
+  sim_tab$r1[sim_row]     <- mean(sim_r1)
+  sim_tab$reject[sim_row] <- mean(sim_rej)
+}
+
+# bias = mean estimate - true value
+sim_tab$bias <- sim_tab$r1 - sim_tab$true_rho1
+
+# sv(): look up one value in the results, used in the text
+sv <- function(setting, m, n, col) {
+  sim_tab[[col]][sim_tab$setting == setting & sim_tab$m == m & sim_tab$n == n]
+}
+sim_se <- sqrt(0.05 * 0.95 / sim_reps)
+# null-setting rejection rates, leaving out the extreme cell m = 20, n = 50
+sim_null_ok <- sim_tab$reject[sim_tab$setting == "null" &
+                                !(sim_tab$m == 20 & sim_tab$n == 50)]
+```
+
+We generate two sets of $m$ variables each ($p = q = m$) for $m = 2, 5, 10, 20$ and $n = 50, 200, 1{,}000$, with `r sim_reps` replicates per cell. In the *signal* setting every $X$ variable has a true correlation of 0.1 with every $Y$ variable. In the *null* setting the two sets are independent. CCA pools these weak associations, so the true first canonical correlation in the signal setting grows with $m$, from `r f3(sv("signal", 2, 1000, "true_rho1"))` at $m = 2$ to `r f3(sv("signal", 20, 1000, "true_rho1"))` at $m = 20$, even though no single pair of variables is correlated above 0.1. Pooling also makes the signal easier to detect: at $n = 200$, Bartlett's test rejects in `r round(100 * sv("signal", 2, 200, "reject"))`% of replicates with $m = 2$, `r round(100 * sv("signal", 5, 200, "reject"))`% with $m = 5$ and `r round(100 * sv("signal", 10, 200, "reject"))`% with $m = 10$. Table \ref{tab:t-sim} and Figure \ref{fig:sim-plot} summarize the results.
+
+```{r t-sim}
+sim_sig  <- sim_tab[sim_tab$setting == "signal", ]
+sim_null <- sim_tab[sim_tab$setting == "null", ]
+sim_wide <- data.frame(
+  m       = sim_sig$m,
+  n       = sim_sig$n,
+  ratio   = sim_sig$n / (2 * sim_sig$m),
+  true    = sim_sig$true_rho1,
+  r1      = sim_sig$r1,
+  power   = sim_sig$reject,
+  r1_null = sim_null$r1,
+  size    = sim_null$reject) %>%
+  arrange(m, n) %>%
+  mutate(n = fn(n), ratio = f2(ratio))
+# show m only on the first row of each block
+sim_wide$m <- ifelse(duplicated(sim_wide$m), "", sim_wide$m)
+ktab(sim_wide %>%
+       setNames(c("$m$", "$n$", "$\\frac{n}{p+q}$", "True $\\rho_1^*$",
+                  "Mean $\\widehat{\\rho_1^*}$", "Power",
+                  "Mean $\\widehat{\\rho_1^*}$", "Type I error")),
+     caption = paste0("Simulation: means over ", sim_reps, " replicates. ",
+                      "Columns 4--6: signal setting (every $X$--$Y$ correlation ",
+                      "is 0.1). Columns 7--8: null setting (independent sets, ",
+                      "true $\\rho_1^* = 0$). Power and Type I error are the ",
+                      "proportions of replicates in which Bartlett's test rejects ",
+                      "at the 0.05 level."),
+     align = "rrrrrrrr")
+```
+
+```{r sim-plot, fig.height=3.8, fig.width=7, fig.cap="Mean first sample canonical correlation by number of variables per set, for three sample sizes. Left: signal setting, with the true value as a dashed line. Right: null setting, where the true value is 0."}
+sim_pch <- c(19, 17, 15)
+sim_col <- c("black", "darkgreen", "purple")
+par(mfrow = c(1, 2), mar = c(4.2, 4.2, 2, 1))
+for (sim_set in c("signal", "null")) {
+  plot(NA, xlim = range(sim_m), ylim = c(0, 1),
+       xlab = "Variables per set (m)", ylab = "Mean first canonical r",
+       main = ifelse(sim_set == "signal", "Signal (each r = 0.1)",
+                     "Null (independent sets)"))
+  for (sim_j in seq_along(sim_n)) {
+    sim_sub <- sim_tab[sim_tab$setting == sim_set & sim_tab$n == sim_n[sim_j], ]
+    lines(sim_sub$m, sim_sub$r1, type = "b", pch = sim_pch[sim_j],
+          col = sim_col[sim_j])
+  }
+  sim_true <- sim_tab[sim_tab$setting == sim_set & sim_tab$n == sim_n[1], ]
+  lines(sim_true$m, sim_true$true_rho1, lty = 2)
+  if (sim_set == "signal") {
+    legend("topleft", bty = "n", cex = 0.8,
+           legend = c(paste("n =", fn(sim_n)), "True value"),
+           col = c(sim_col, "black"), pch = c(sim_pch, NA), lty = c(1, 1, 1, 2))
+  }
+}
+par(mfrow = c(1, 1))
+```
+
+**The first canonical correlation is biased upward, but Bartlett's test largely allows for the bias.** In the null setting the true value is 0, yet the mean $\widehat{\rho_1^*}$ at $n = 50$ is `r f3(sv("null", 2, 50, "r1"))` with $m = 2$ and `r f3(sv("null", 20, 50, "r1"))` with $m = 20$ (Figure \ref{fig:sim-plot}, right). With many variables, CCA has enough free coefficients to produce a strong-looking correlation from pure noise. The bias grows with $m$ and shrinks as $n$ grows, and cells with the same ratio $n/(p+q)$ show similar bias: with $n/(p+q) = 5$, the null mean is `r f3(sv("null", 5, 50, "r1"))` at $m = 5$ and `r f3(sv("null", 20, 200, "r1"))` at $m = 20$. The signal setting shows the same bias: at $m = 20$ the estimate exceeds the truth by `r f3(sv("signal", 20, 50, "bias"))` at $n = 50$ but by only `r f3(sv("signal", 20, 1000, "bias"))` at $n = 1{,}000$. Bartlett's test allows for these chance correlations: in eleven of the twelve null cells its rejection rate is between `r f3(min(sim_null_ok))` and `r f3(max(sim_null_ok))`, close to the nominal 0.05 (Monte Carlo standard error `r f3(sim_se)`). The exception is $m = 20$ and $n = 50$, with only `r f2(50 / 40)` observations per variable. There the chi-square approximation breaks down and the test rejects a true null in `r round(100 * sv("null", 20, 50, "reject"))`% of replicates. A large $\widehat{\rho_1^*}$ is not, by itself, evidence of a relationship; a significant test is, as long as $n$ is comfortably larger than $p + q$.
+
+**Significance is not strength.** At $m = 2$ and $n = 50$ the test detects the real signal in only `r round(100 * sv("signal", 2, 50, "reject"))`% of replicates. At $n = 1{,}000$ it detects it in `r round(100 * sv("signal", 2, 1000, "reject"))`%, even though the first canonical variates share only about `r round(100 * sv("signal", 2, 1000, "true_rho1")^2)`% of their variance. With large samples, as in NHANES, a highly significant result can describe a weak relationship, so $\widehat{\rho_k^*}^{\,2}$ should always be reported alongside the p-value.
+
+
+# Discussion
+
+In the NHANES example, CCA reduced the 15 correlations between three body-size measures and five cardiometabolic markers to two interpretable pairs. The first ($\widehat{\rho_1^*} =$ `r f3(nhanes_r[1])`) links overall body size to lower HDL cholesterol and higher blood pressure; the second ($\widehat{\rho_2^*} =$ `r f3(nhanes_r[2])`) links a short, heavy-for-height build to a higher pulse and total cholesterol. Both are statistically significant but modest: the canonical variates in each pair share only about `r round(100 * nhanes_r[1]^2)`% and `r round(100 * nhanes_r[2]^2)`% of their variance.
+
+Together, the NHANES example and the simulation illustrate the following strengths and limitations of CCA.
+
+## Strengths
+
+- **A single summary of the relationship between two sets.** CCA replaces a table of $pq$ pairwise correlations with a few canonical pairs, ordered by strength and uncorrelated with one another, and a formal test of whether the sets are related at all.
+- **Pooling weak signals.** When an association is spread thinly across many variables, CCA combines many weak links into one strong one that no single pairwise correlation reveals. In the simulation, 20 variables per set with pairwise correlations of 0.1 give a first canonical correlation of `r f3(sv("signal", 20, 1000, "true_rho1"))`. When one pair of variables carries most of the association, as in NHANES, CCA adds less.
+- **A familiar foundation.** CCA generalizes the Pearson and multiple correlations, and its computations reduce to a single eigenvalue problem, as the step-by-step NHANES computation shows.
+
+## Limitations
+
+- **Sample size affects both the estimate and the test.** The first sample canonical correlation is the maximum over all linear combinations, so it overstates the true value when $n$ is small relative to $p + q$. When $n$ is large, even weak relationships come out significant. Always report $\widehat{\rho_k^*}^{\,2}$ along with a test, and do not trust Bartlett's approximation when $n$ is only slightly larger than $p + q$.
+- **Unstable weights.** When variables within a set are highly correlated, the weights and even their signs are unreliable, as the third NHANES pair shows. The canonical correlations are not affected and the loadings are far more stable, so interpret the loadings instead.
+- **Linear relationships only.** CCA measures only linear association. A strong curved relationship, such as $Y = X^2$ with $X$ symmetric about 0, can give a canonical correlation near zero. Check scatterplots, and consider transformed variables or kernel CCA if you suspect curvature.
+
+
+\newpage
+
+# References
+
+::: {#refs}
+:::
+
+
