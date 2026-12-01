@@ -88,11 +88,13 @@ ktab <- function(df, caption, digits = 3, align = NULL) {
 
 # Introduction
 
-Canonical correlation analysis (CCA), introduced by @hotelling1936, describes the relationship between two sets of variables. It finds the linear combination of each set that makes the two combinations as highly correlated as possible. It then repeats the search, requiring each new pair to be uncorrelated with the pairs already found. When each set has a single variable, CCA reduces to the Pearson correlation. When one set has a single variable, the canonical correlation is the multiple correlation $R$ from regressing that variable on the other set. CCA therefore extends multiple correlation to several outcome variables at once.
+Many research questions involve two groups of measurements taken on the same people. A doctor might record several measures of body size, such as height, weight, and body mass index (BMI), along with several cardiovascular measures, such as blood pressure, pulse, and cholesterol. A common question to raise is whether these groups of measurements are related, and even more so, can it be determined how they are related. One way to analyze the relationships is individually, by pairing up the body measurements with the cardiovascular measurements and looking at the pairwise correlations. For three measures in the first group, and five measures in the second, that is 15 separate correlations, and can miss a relationship that is spread across several variables.
 
-This tutorial has three goals: to explain how CCA works, to show where its strengths lie, and to show its main limitations. We first review the theory, then work through a complete analysis of adult data from the National Health and Nutrition Examination Survey (NHANES) using R's built-in `cancor()` function. A simulation then illustrates CCA's main strength, its ability to combine weak associations spread across many variables into a strong relationship between the sets. The simulation also illustrates two cautions: the first sample canonical correlation is biased upward when $n$ is small relative to the number of variables, and with large $n$ even weak relationships are statistically significant. The Discussion summarizes the strengths and limitations for applied work, including two that are not simulated: unstable weights when variables within a set are highly correlated, which the NHANES example illustrates, and the restriction to linear relationships.
+Canonical correlation analysis (CCA), introduced by @hotelling 1936, uses a single analysis by building a weighted sum of the body-size measures, and a weighted sum of the cardiovascular measures, choosing the weights so that the two sums are as strongly correlated as possible.
 
-# Canonical Correlation Analysis
+This paper has three goals: to explain how CCA works, to show its strengths, and to show its main limitations. The [theory section](#sec-cca) explains how CCA chooses the weighted sums, and the [Data](#sec-data) and [Methods](#sec-methods) sections describe the NHANES data and the analysis. In the [NHANES analysis](#sec-nhanes), CCA finds two statistically significant but modest relationships between body size and heart health indicators. The stronger one links larger body size to lower HDL ("good") cholesterol and higher blood pressure. The weaker one links a short, heavy-for-height build to a higher pulse and higher total cholesterol. The [simulation](#sec-sim) shows that CCA can combine many weak relationships into a strong one, but also that small samples overstate the strength of a relationship and very large samples make even weak relationships statistically significant. The [Discussion](#sec-discussion) summarizes the strengths and limitations of CCA for applied work.
+
+# Canonical Correlation Analysis {#sec-cca}
 
 ## Notation
 
@@ -212,7 +214,7 @@ $$
 
 Loadings do not control for the other variables in the set, so they are much more stable than weights when variables within a set are highly correlated. Canonical variates are therefore usually interpreted through their loadings, with the weights reported alongside. The sign of each canonical pair is arbitrary: replacing $(\mathbf{a}_k, \mathbf{b}_k)$ with $(-\mathbf{a}_k, -\mathbf{b}_k)$ leaves $\rho_k^*$ unchanged.
 
-# Data
+# Data {#sec-data}
 
 ```{r nhanes-data, include=FALSE}
 # keep the rows where Age is 18 or more
@@ -314,7 +316,7 @@ ktab(summ_unique %>%
 
 **Collinearity within the body-size set.** BMI is calculated as weight divided by height squared, so it is determined by the other two body-size variables. Over the observed range it is also close to a *linear* function of them: regressing BMI on height and weight gives $R^2 =$ `r f3(nhanes_bmi_r2)`. The pairwise correlations hide part of this redundancy. Weight and BMI are strongly correlated ($r =$ `r f2(nhanes_unique_corr["Weight", "BMI"])`), height and weight moderately ($r =$ `r f2(nhanes_unique_corr["Height", "Weight"])`), and height and BMI hardly at all ($r =$ `r f2(nhanes_unique_corr["Height", "BMI"])`). We keep BMI deliberately: it is the body-size measure most often used in clinical practice, and its near-redundancy provides a realistic example of the collinearity problem.
 
-# Methods
+# Methods {#sec-methods}
 
 ## Estimation from a sample
 
@@ -445,7 +447,7 @@ for (nhanes_b in 1:1000) {
 nhanes_pval <- mean(nhanes_perm >= nhanes_r[1])
 ```
 
-## NHANES: computing and testing the canonical correlations
+## NHANES: computing and testing the canonical correlations {#sec-nhanes}
 
 The sample canonical correlations and weights come from an eigenvalue problem built from the sample correlation matrix $\mathbf{R}$, partitioned into the within-set blocks $\mathbf{R}_{11}$ (body size) and $\mathbf{R}_{22}$ (markers) and the between-set block $\mathbf{R}_{12} = \mathbf{R}_{21}^\top$. The steps are:
 
@@ -513,7 +515,7 @@ plot(nhanes_U[, 1], nhanes_V[, 1], col = nhanes_unique_col,
 
 **Weights tell a different story from loadings.** The weights also put almost all of $\hat{U}_1$ on weight (`r f3(nhanes_wX["Weight", 1])`), but height and BMI receive small *negative* weights (`r f3(nhanes_wX["Height", 1])` and `r f3(nhanes_wX["BMI", 1])`) even though both have sizable positive loadings. The third pair is the extreme case: its weights are large and of opposite sign (height `r f3(nhanes_wX["Height", 3])`, weight `r f3(nhanes_wX["Weight", 3])`, BMI `r f3(nhanes_wX["BMI", 3])`), yet $\widehat{\rho_3^*}$ is only `r f3(nhanes_r[3])`. BMI is close to a linear function of height and weight, so large weights of opposite sign can almost cancel, and small changes in the data can produce very different weights. The loadings are therefore the more trustworthy description, and our interpretation of each pair rests on them.
 
-## Simulation: overfitting and significance
+## Simulation: overfitting and significance {#sec-sim}
 
 ```{r sim, include=FALSE}
 # Every X and Y variable shares one hidden factor Z with loading a:
@@ -628,7 +630,7 @@ par(mfrow = c(1, 1))
 **Significance is not strength.** At $m = 2$ and $n = 50$ the test detects the real signal in only `r round(100 * sv("signal", 2, 50, "reject"))`% of replicates. At $n = 1{,}000$ it detects it in `r round(100 * sv("signal", 2, 1000, "reject"))`%, even though the first canonical variates share only about `r round(100 * sv("signal", 2, 1000, "true_rho1")^2)`% of their variance. With large samples, as in NHANES, a highly significant result can describe a weak relationship, so $\widehat{\rho_k^*}^{\,2}$ should always be reported alongside the p-value.
 
 
-# Discussion
+# Discussion {#sec-discussion}
 
 In the NHANES example, CCA reduced the 15 correlations between three body-size measures and five cardiometabolic markers to two interpretable pairs. The first ($\widehat{\rho_1^*} =$ `r f3(nhanes_r[1])`) links overall body size to lower HDL cholesterol and higher blood pressure; the second ($\widehat{\rho_2^*} =$ `r f3(nhanes_r[2])`) links a short, heavy-for-height build to a higher pulse and total cholesterol. Both are statistically significant but modest: the canonical variates in each pair share only about `r round(100 * nhanes_r[1]^2)`% and `r round(100 * nhanes_r[2]^2)`% of their variance.
 
@@ -653,5 +655,3 @@ Together, the NHANES example and the simulation illustrate the following strengt
 
 ::: {#refs}
 :::
-
-
