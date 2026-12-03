@@ -76,7 +76,7 @@ Many research questions involve two groups of measurements taken on the same peo
 
 Canonical correlation analysis (CCA), introduced by @hotelling1936, studies the relationship in a single analysis. It builds a weighted sum of the body-size measures and a weighted sum of the heart health indicators, choosing the weights so that the two sums are as strongly correlated as possible.
 
-This paper has three goals: to explain how CCA works, to show its strengths, and to show its main limitations. The [Canonical Correlation Analysis Theory](#sec-cca) section explains how CCA chooses the weighted sums, and the [Data](#sec-data) and [Methods](#sec-methods) sections describe the NHANES data and the analysis. In the [NHANES Results](#sec-nhanes), CCA finds two statistically significant but modest relationships between body size and heart health indicators. The stronger one links larger body size to lower HDL ("good") cholesterol and higher blood pressure. The weaker one links a short, heavy-for-height build to a higher pulse and higher total cholesterol. The [Simulation Results](#sec-sim) show that CCA can combine many weak relationships into a strong one, but also that small samples overstate the strength of a relationship, very large samples make even weak relationships statistically significant, and the weights of highly correlated variables change a lot from sample to sample. The [Discussion](#sec-discussion) summarizes the demonstrated strengths and limitations of CCA, and the [Appendix](#sec-appendix) outlines the mathematical derivations.
+This paper has three goals: to explain how CCA works, to show its strengths, and to show its main limitations. The [Canonical Correlation Analysis Theory](#sec-cca) section explains how CCA chooses the weighted sums, and the [Data](#sec-data) and [Methods](#sec-methods) sections describe the NHANES data and the analysis. In the [NHANES Results](#sec-nhanes), CCA finds two statistically significant but modest relationships between body size and heart health indicators. The stronger one links larger body size to lower HDL ("good") cholesterol and higher blood pressure. The weaker one links a short, heavy-for-height build to a higher pulse and higher total cholesterol. The [Simulation Results](#sec-sim) show that CCA can combine many weak relationships into a strong one, but also that small samples overstate the strength of a relationship and that very large samples make even weak relationships statistically significant. The [Discussion](#sec-discussion) summarizes the demonstrated strengths and limitations of CCA, and the [Appendix](#sec-appendix) outlines the mathematical derivations.
 
 # Canonical Correlation Analysis Theory {#sec-cca}
 
@@ -377,7 +377,7 @@ ktab(data.frame(paste0(1:(nhanes_p + nhanes_q), ". ",
 
 # Methods {#sec-methods}
 
-The [Canonical Correlation Analysis Theory](#sec-cca) section described CCA for the true population covariances, and the [Appendix](#sec-appendix) gives the full derivations. In practice, the population covariances are unknown. This section describes how the canonical correlations are estimated from a sample, and two kinds of tests of whether the two sets are related and how many canonical pairs are worth interpreting: Bartlett's tests, which assume the data are multivariate normal, and a permutation test, which does not. It then describes how these methods are applied to the NHANES data, and the design of the two simulations.
+The [Canonical Correlation Analysis Theory](#sec-cca) section described CCA for the true population covariances, and the [Appendix](#sec-appendix) gives the full derivations. In practice, the population covariances are unknown. This section describes how the canonical correlations are estimated from a sample, and two kinds of tests of whether the two sets are related and how many canonical pairs are worth interpreting: Bartlett's tests, which assume the data are multivariate normal, and a permutation test, which does not. It then describes how these methods are applied to the NHANES data, and the design of the simulation.
 
 ## Estimation from a Sample
 
@@ -408,17 +408,13 @@ Bartlett's sequential tests for $k = 1$ to `r nhanes_s` at the 0.05 level determ
 
 ## Simulation Design {#sec-simdesign}
 
-Two simulations are used. The equal-correlation simulation uses simple artificial data to show how CCA behaves as the number of variables and the sample size change. The NHANES-based simulation uses the NHANES correlations to show how well samples of different sizes recover the NHANES results. [Appendix F](#app-sim) gives the formulas for both simulations.
+The simulation uses two scenarios. In the *related scenario*, the two sets are weakly related. Every variable is built from one shared random factor plus independent noise, drawn with R's `rnorm()`, so that every pair of variables, whether in the same set or in different sets, has correlation 0.1. In the *unrelated scenario*, the two sets are generated independently, so every true canonical correlation is 0, and any canonical correlation found in a sample is due to chance. Each set has $m$ variables ($p = q = m$), with $m = 2$, 5, 10, and 20, and the sample sizes are $n = 50$, 200, and 1,000. Each combination of scenario, $m$, and $n$ is simulated `r sim_reps` times, and each of these is called a replicate. For every replicate, the first sample canonical correlation is recorded, along with whether Bartlett's overall test ($k = 1$) rejects at the 0.05 level.
 
-**Equal-Correlation Simulation.** This simulation uses two scenarios. In the *related scenario*, the two sets are weakly related. Every variable is built from one shared random factor plus independent noise, drawn with R's `rnorm()`, so that every pair of variables, whether in the same set or in different sets, has correlation 0.1. In the *unrelated scenario*, the two sets are generated independently, so every true canonical correlation is 0, and any canonical correlation found in a sample is due to chance. Each set has $m$ variables ($p = q = m$), with $m = 2$, 5, 10, and 20, and the sample sizes are $n = 50$, 200, and 1,000. Each combination of scenario, $m$, and $n$ is simulated `r sim_reps` times, and each of these is called a replicate. For every replicate, the first sample canonical correlation is recorded, along with whether Bartlett's overall test ($k = 1$) rejects at the 0.05 level.
-
-The two scenarios answer different questions. The related scenario shows what CCA gains from more variables, because many weak correlations combine into one strong canonical correlation, and how often Bartlett's test correctly rejects the null hypothesis of no relationship, which is the power of the test. The unrelated scenario shows what CCA pays for more variables, because the sample canonical correlation comes out too large when $n$ is small relative to $p + q$, and how often Bartlett's test incorrectly rejects the null hypothesis, which is the Type I error rate.
-
-**NHANES-Based Simulation.** This simulation draws multivariate normal data whose population correlation matrix is the NHANES sample correlation matrix (Table \ref{tab:t-corr}), so the true canonical correlations, weights, and loadings are the NHANES values. Samples of $n = 50$, 200, 1,000, and `r fn(unique_rows)`, the NHANES sample size, are each simulated `r sim_reps` times. For every replicate, the three sample canonical correlations, the results of Bartlett's sequential tests, and the first-pair weights and loadings of the body-size variables are recorded. The simulation is then repeated with BMI removed from the first set, to show how much of the variation in the weights comes from collinearity.
+The two scenarios answer different questions. The related scenario shows what CCA gains from more variables, because many weak correlations combine into one strong canonical correlation, and how often Bartlett's test correctly rejects the null hypothesis of no relationship, which is the power of the test. The unrelated scenario shows what CCA pays for more variables, because the sample canonical correlation comes out too large when $n$ is small relative to $p + q$, and how often Bartlett's test incorrectly rejects the null hypothesis, which is the Type I error rate. [Appendix F](#app-sim) gives the formulas for generating the data and for the true first canonical correlation.
 
 ## What to Expect
 
-In the NHANES data, larger body size is expected to go with less favorable heart health indicators. Weight dominates the body-size set, however, so CCA may add little beyond the strongest single correlation. With `r fn(unique_rows)` participants, even weak canonical correlations are expected to be statistically significant. In the equal-correlation simulation, the first canonical correlation in the related scenario should grow with the number of variables, the sample estimate should be too large when $n$ is small relative to $p + q$, and in the unrelated scenario Bartlett's test should find a relationship about 5% of the time except when $n$ is close to $p + q$. In the NHANES-based simulation, small samples should overstate the canonical correlations and often miss the weak second pair, and the weights should vary much more from sample to sample than the loadings, especially with BMI included.
+In the NHANES data, larger body size is expected to go with less favorable heart health indicators. Weight dominates the body-size set, however, so CCA may add little beyond the strongest single correlation. With `r fn(unique_rows)` participants, even weak canonical correlations are expected to be statistically significant. In the simulation, the first canonical correlation in the related scenario should grow with the number of variables, the sample estimate should be too large when $n$ is small relative to $p + q$, and in the unrelated scenario Bartlett's test should find a relationship about 5% of the time except when $n$ is close to $p + q$.
 
 # NHANES Results {#sec-nhanes}
 
@@ -593,10 +589,6 @@ ktab(data.frame(k = 1:nhanes_s, resamp = nhanes_resamp_r, uniq = nhanes_r) %>%
 
 # Simulation Results {#sec-sim}
 
-This section reports the equal-correlation simulation first and then the NHANES-based simulation.
-
-## Equal-Correlation Simulation
-
 ```{r sim, include=FALSE}
 # Signal setting: every X and Y variable shares one hidden factor Z,
 #   X_j = a * Z + sqrt(1 - a^2) * noise   (same form for Y)
@@ -679,7 +671,7 @@ ktab(sim_wide %>%
        setNames(c("$m$", "$n$", "$\\frac{n}{p+q}$", "True $\\rho_1^*$",
                   "Mean $\\widehat{\\rho_1^*}$", "Power",
                   "Mean $\\widehat{\\rho_1^*}$", "Type I error")),
-     ktab_cap = paste0("Equal-correlation simulation: means over ", sim_reps,
+     ktab_cap = paste0("Simulation: means over ", sim_reps,
                        " replicates. Columns 4--6: related scenario (every pair ",
                        "of variables has correlation 0.1). Columns 7--8: ",
                        "unrelated scenario (independent sets, true ",
@@ -691,7 +683,7 @@ ktab(sim_wide %>%
      ktab_aln = "rrrrrrrr")
 ```
 
-```{r sim-plot, fig.height=3.8, fig.width=7, fig.cap="Equal-correlation simulation: mean first sample canonical correlation by number of variables per set, for three sample sizes. Left: related scenario, with the true value as a dashed line. Right: unrelated scenario, where the true value is 0."}
+```{r sim-plot, fig.height=3.8, fig.width=7, fig.cap="Simulation: mean first sample canonical correlation by number of variables per set, for three sample sizes. Left: related scenario, with the true value as a dashed line. Right: unrelated scenario, where the true value is 0."}
 sim_pch <- c(19, 17, 15)
 sim_col <- c("black", "darkgreen", "purple")
 par(mfrow = c(1, 2), mar = c(4.2, 4.2, 2, 1))
@@ -721,138 +713,23 @@ par(mfrow = c(1, 1))
 
 **Significance is not strength.** At $m = 2$ and $n = 50$, the test correctly rejects the null hypothesis in only `r round(100 * sim_tab["signal_2_50", "reject"])`% of replicates. At $n = 1{,}000$ it correctly rejects in `r round(100 * sim_tab["signal_2_1000", "reject"])`%, even though the first canonical variates share only about `r round(100 * sim_tab["signal_2_1000", "true_rho1"]^2)`% of their variance. With large samples, as in NHANES, a highly significant result can describe a weak relationship, so $\widehat{\rho_k^*}^{\,2}$ should always be reported alongside the p-value.
 
-## NHANES-Based Simulation
-
-```{r nsim, include=FALSE}
-# Population: normal data with the NHANES sample correlation matrix R, so the
-# true canonical correlations, weights, and loadings are the NHANES values
-# (nhanes_r, nhanes_wX, nhanes_loadU)
-nsim_n <- c(50, 200, 1000, unique_rows)   # sample sizes
-nsim_lab <- paste0("n_", nsim_n)          # labels for looking up one sample size
-
-# Cholesky factor C, with t(C) %*% C = R: if Z has independent standard normal
-# columns, Z %*% C has covariance t(C) %*% I %*% C = R
-nsim_C <- chol(nhanes_unique_corr)
-# same population with BMI removed from the first set
-nsim_xnb <- setdiff(nhanes_xvars, "BMI")
-nsim_Cnb <- chol(nhanes_unique_corr[c(nsim_xnb, nhanes_yvars),
-                                    c(nsim_xnb, nhanes_yvars)])
-
-# results: replicate x pair (or variable) x sample size
-nsim_r <- array(NA, c(sim_reps, nhanes_s, length(nsim_n)),
-                dimnames = list(NULL, 1:nhanes_s, nsim_lab))
-nsim_rej <- array(NA, c(sim_reps, nhanes_s, length(nsim_n)),
-                  dimnames = list(NULL, 1:nhanes_s, nsim_lab))
-nsim_w <- array(NA, c(sim_reps, nhanes_p, length(nsim_n)),
-                dimnames = list(NULL, nhanes_xvars, nsim_lab))
-nsim_l <- array(NA, c(sim_reps, nhanes_p, length(nsim_n)),
-                dimnames = list(NULL, nhanes_xvars, nsim_lab))
-nsim_wnb <- array(NA, c(sim_reps, nhanes_p - 1, length(nsim_n)),
-                  dimnames = list(NULL, nsim_xnb, nsim_lab))
-nsim_lnb <- array(NA, c(sim_reps, nhanes_p - 1, length(nsim_n)),
-                  dimnames = list(NULL, nsim_xnb, nsim_lab))
-
-for (nsim_j in seq_along(nsim_n)) {
-  nsim_ns <- nsim_n[nsim_j]
-  for (nsim_i in 1:sim_reps) {
-    # with BMI: draw, standardize, and fit CCA
-    nsim_D <- matrix(rnorm(nsim_ns * ncol(nsim_C)), nsim_ns) %*% nsim_C
-    nsim_X <- scale(nsim_D[, nhanes_xvars])
-    nsim_Y <- scale(nsim_D[, nhanes_yvars])
-    nsim_cc <- cancor(nsim_X, nsim_Y)
-    nsim_r[nsim_i, , nsim_j] <- nsim_cc$cor
-    # Bartlett's sequential tests k = 1 to s, the same statistic and df as the
-    # NHANES analysis, recorded as 1 if test k rejects at 0.05
-    for (nsim_k in 1:nhanes_s) {
-      nsim_chi <- -(nsim_ns - 1 - (nhanes_p + nhanes_q + 1) / 2) *
-        log(wilks_lam(nsim_cc$cor, nsim_k))
-      nsim_rej[nsim_i, nsim_k, nsim_j] <- as.numeric(
-        pchisq(nsim_chi, (nhanes_p - nsim_k + 1) * (nhanes_q - nsim_k + 1),
-               lower.tail = FALSE) < 0.05)
-    }
-    # first-pair standardized weights and loadings, with the sign chosen so
-    # the Weight loading is positive, as in the NHANES analysis
-    nsim_w1 <- nsim_cc$xcoef[, 1] * sqrt(nsim_ns - 1)
-    nsim_l1 <- cor(nsim_X, nsim_X %*% nsim_w1)[, 1]
-    nsim_sg <- sign(nsim_l1["Weight"])
-    nsim_w[nsim_i, , nsim_j] <- nsim_w1 * nsim_sg
-    nsim_l[nsim_i, , nsim_j] <- nsim_l1 * nsim_sg
-
-    # without BMI: the same steps with height and weight as the first set
-    nsim_Dn <- matrix(rnorm(nsim_ns * ncol(nsim_Cnb)), nsim_ns) %*% nsim_Cnb
-    nsim_Xn <- scale(nsim_Dn[, nsim_xnb])
-    nsim_ccn <- cancor(nsim_Xn, scale(nsim_Dn[, nhanes_yvars]))
-    nsim_wn1 <- nsim_ccn$xcoef[, 1] * sqrt(nsim_ns - 1)
-    nsim_ln1 <- cor(nsim_Xn, nsim_Xn %*% nsim_wn1)[, 1]
-    nsim_sgn <- sign(nsim_ln1["Weight"])
-    nsim_wnb[nsim_i, , nsim_j] <- nsim_wn1 * nsim_sgn
-    nsim_lnb[nsim_i, , nsim_j] <- nsim_ln1 * nsim_sgn
-  }
-}
-
-# mean canonical correlations and rejection rates: one row per sample size
-nsim_rmean <- t(apply(nsim_r, c(2, 3), mean))
-nsim_rrate <- t(apply(nsim_rej, c(2, 3), mean))
-# standard deviation over replicates of each weight and loading:
-# one row per sample size, one column per body-size variable
-nsim_wsd <- apply(nsim_w, c(3, 2), sd)
-nsim_lsd <- apply(nsim_l, c(3, 2), sd)
-nsim_wsdn <- apply(nsim_wnb, c(3, 2), sd)
-nsim_lsdn <- apply(nsim_lnb, c(3, 2), sd)
-```
-
-Table \ref{tab:t-nsim} compares the sample canonical correlations with the true NHANES values. At $n = 50$, the mean $\widehat{\rho_1^*}$ is `r f3(nsim_rmean["n_50", 1])`, compared with the true `r f3(nhanes_r[1])`, and the mean $\widehat{\rho_3^*}$ is `r f3(nsim_rmean["n_50", 3])`, compared with the true `r f3(nhanes_r[3])`. Small samples overstate every canonical correlation, and the weakest one the most. By $n = 1{,}000$ the means are close to the true values. Every true canonical correlation in this simulation is above zero, so each rejection by Bartlett's test is correct, and the rejection rates in Table \ref{tab:t-nsim} are the power of each test. Test 1 correctly rejects in only `r round(100 * nsim_rrate["n_50", 1])`% of replicates at $n = 50$, and test 2 correctly rejects in `r round(100 * nsim_rrate["n_200", 2])`% at $n = 200$, so a sample of a few hundred can easily miss a real but weak pair. Even at the NHANES sample size, test 3, for a pair whose true value is only `r f3(nhanes_r[3])`, correctly rejects in just `r round(100 * nsim_rrate[nsim_lab[4], 3])`% of replicates, which is consistent with the nonsignificant NHANES test for $k = 3$.
-
-```{r t-nsim}
-ktab(data.frame(n = c("True value", fn(nsim_n)),
-                rbind(f3(nhanes_r), f3(nsim_rmean)),
-                rbind(rep("", nhanes_s), f3(nsim_rrate))) %>%
-       setNames(c("$n$", paste0("Mean $\\widehat{\\rho_", 1:nhanes_s, "^*}$"),
-                  paste("Power, test", 1:nhanes_s))),
-     ktab_cap = paste0("NHANES-based simulation: mean sample canonical ",
-                       "correlations and the power of each Bartlett test, the ",
-                       "proportion of ", sim_reps, " replicates in which test ",
-                       "$k$ correctly rejects at the 0.05 level. The first row gives the true values, ",
-                       "which are the NHANES sample canonical correlations."),
-     ktab_aln = "rrrrrrr")
-```
-
-Table \ref{tab:t-nwts} shows how much the first-pair weights and loadings of the body-size variables vary from sample to sample at $n = 200$. The standard deviation of the weight for Weight is `r f3(nsim_wsd["n_200", "Weight"])`, larger than the true weight itself (`r f3(nhanes_wX["Weight", 1])`), while the standard deviation of its loading is only `r f3(nsim_lsd["n_200", "Weight"])`. With BMI removed from the first set, the standard deviation of the weight for Weight drops to `r f3(nsim_wsdn["n_200", "Weight"])`. The collinearity of height, weight, and BMI, not the sample size alone, makes the weights unstable. The weights become more stable as $n$ grows, but even at the NHANES sample size the standard deviation of the weight for Weight is `r f3(nsim_wsd[nsim_lab[4], "Weight"])`, compared with `r f3(nsim_lsd[nsim_lab[4], "Weight"])` for its loading.
-
-```{r t-nwts}
-ktab(data.frame(Variable = nhanes_short[nhanes_xvars],
-                tw = nhanes_wX[, 1],
-                sw = nsim_wsd["n_200", ],
-                swn = c(f3(nsim_wsdn["n_200", nsim_xnb]), ""),
-                tl = nhanes_loadU[, 1],
-                sl = nsim_lsd["n_200", ],
-                sln = c(f3(nsim_lsdn["n_200", nsim_xnb]), "")) %>%
-       setNames(c("Variable", "True weight", "SD", "SD without BMI",
-                  "True loading", "SD", "SD without BMI")),
-     ktab_cap = paste0("NHANES-based simulation at $n = 200$: true first-pair ",
-                       "weights and loadings of the body-size variables, and ",
-                       "their standard deviations over ", sim_reps,
-                       " replicates, with and without BMI in the first set."),
-     ktab_aln = "lrrrrrr")
-```
-
 # Discussion {#sec-discussion}
 
 In the NHANES example, CCA reduces the `r nhanes_p * nhanes_q` correlations between `r nhanes_p` body-size measures and `r nhanes_q` heart health indicators to two interpretable pairs. The first ($\widehat{\rho_1^*} =$ `r f3(nhanes_r[1])`) links overall body size to lower HDL cholesterol and higher blood pressure. The second ($\widehat{\rho_2^*} =$ `r f3(nhanes_r[2])`) links a short, heavy-for-height build to a higher pulse and higher total cholesterol. Both are statistically significant but modest: the canonical variates in each pair share only about `r round(100 * nhanes_r[1]^2)`% and `r round(100 * nhanes_r[2]^2)`% of their variance.
 
-Together, the NHANES example and the two simulations illustrate the following strengths and limitations of CCA.
+Together, the NHANES example and the simulation illustrate the following strengths and limitations of CCA.
 
 ## Strengths {#sec-strengths}
 
 - **A single summary of the relationship between two sets.** CCA replaces a table of $pq$ pairwise correlations with a few canonical pairs, ordered by strength and uncorrelated with one another, and a formal test of whether the sets are related at all.
-- **Pooling weak signals.** When an association is spread thinly across many variables, CCA combines many weak links into one strong one that no single pairwise correlation reveals. In the equal-correlation simulation, `r max(sim_m)` variables per set with pairwise correlations of 0.1 give a first canonical correlation of `r f3(sim_tab["signal_20_1000", "true_rho1"])`. When one pair of variables carries most of the association, as in NHANES, CCA adds less.
+- **Pooling weak signals.** When an association is spread thinly across many variables, CCA combines many weak links into one strong one that no single pairwise correlation reveals. In the simulation, `r max(sim_m)` variables per set with pairwise correlations of 0.1 give a first canonical correlation of `r f3(sim_tab["signal_20_1000", "true_rho1"])`. When one pair of variables carries most of the association, as in NHANES, CCA adds less.
 - **A familiar foundation.** CCA generalizes the Pearson and multiple correlations, and its computations reduce to a single eigenvalue problem, as the direct NHANES computation in [Appendix E](#app-sample) shows.
 
 ## Limitations {#sec-limitations}
 
 - **Sample size affects both the estimate and the test.** The first sample canonical correlation is the largest correlation over all possible weighted sums, so it overstates the true value when $n$ is small relative to $p + q$. When $n$ is large, even weak relationships come out significant. Always report $\widehat{\rho_k^*}^{\,2}$ along with a test, and do not trust Bartlett's approximation when $n$ is only slightly larger than $p + q$.
-- **Unstable weights.** When variables within a set are highly correlated, the weights and even their signs are unreliable, as the third NHANES pair and the NHANES-based simulation show. The canonical correlations are not affected and the loadings are far more stable, so interpret the loadings instead.
-- **Normality behind the tests.** Bartlett's test assumes multivariate normality, and several NHANES variables are skewed. The permutation test gives the same conclusion here, but neither simulation examines the effect of skewness on Bartlett's test.
+- **Unstable weights.** When variables within a set are highly correlated, the weights and even their signs are unreliable, as the third NHANES pair shows. The canonical correlations are not affected and the loadings are far more stable, so interpret the loadings instead.
+- **Normality behind the tests.** Bartlett's test assumes multivariate normality, and several NHANES variables are skewed. The permutation test gives the same conclusion here, but the simulation does not examine the effect of skewness on Bartlett's test.
 - **Linear relationships only.** CCA measures only linear association. A strong curved relationship, such as $Y = X^2$ with $X$ symmetric about 0, can give a canonical correlation near zero. Check scatterplots, and consider transformed variables or kernel CCA if curvature is suspected.
 
 \newpage
@@ -1007,7 +884,7 @@ ktab(data.frame(k = 1:nhanes_s, lam = eig_Mdec$values, eig = eig_rho,
 
 ## F. Simulation Formulas {#app-sim}
 
-**Equal-correlation simulation.** In the related scenario, every variable is generated from one shared latent factor $Z$:
+In the related scenario, every variable is generated from one shared latent factor $Z$:
 
 $$
 X_j = aZ + \sqrt{1-a^2}\,\varepsilon_j, \qquad Y_j = aZ + \sqrt{1-a^2}\,\delta_j, \qquad j = 1, \dots, m,
@@ -1020,14 +897,6 @@ $$
 $$
 
 In the unrelated scenario, $a^2 = 0$, the sets are independent, and every $\rho_k^* = 0$.
-
-**NHANES-based simulation.** The population correlation matrix is the NHANES sample correlation matrix $\mathbf{R}$, so the true canonical correlations, weights, and loadings are the NHANES sample values. Each simulated row is $\mathbf{x}^T = \mathbf{z}^T\mathbf{C}$, where $\mathbf{z}$ holds eight independent standard normal values and $\mathbf{C}$ is the upper triangular Cholesky factor of $\mathbf{R}$, with $\mathbf{C}^T\mathbf{C} = \mathbf{R}$. Then
-
-$$
-\text{Cov}(\mathbf{x}) = \mathbf{C}^T\,\text{Cov}(\mathbf{z})\,\mathbf{C} = \mathbf{C}^T\mathbf{I}\,\mathbf{C} = \mathbf{R}.
-$$
-
-The version without BMI uses the same steps with the BMI row and column removed from $\mathbf{R}$.
 
 ## G. Scatterplot Matrix {#app-pairs}
 
