@@ -1,0 +1,23 @@
+# R session files
+.Rhistory
+.RData
+.Rapp.history
+.Ruserdata
+
+# RStudio project files
+.Rproj.user/
+
+# knitting byproducts
+*.tex
+*.log
+*.aux
+*.out
+*.toc
+*.knit.md
+*.utf8.md
+*_files/
+*_cache/
+
+# operating system files
+.DS_Store
+Thumbs.db
